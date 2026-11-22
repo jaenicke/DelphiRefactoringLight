@@ -32,6 +32,7 @@ type
     [Test] procedure ExtractVariable_RefusesUnsafeSpots;
     [Test] procedure WrapTryFinally_InfersCleanup;
     [Test] procedure WrapTryFinally_WrapsAndRefusesPartialBlocks;
+    [Test] procedure WrapTryFinally_TheAcquisitionStaysAboveTheTry;
     [Test] procedure WrapTryFinally_RefusesASoleBranchBody;
     [Test] procedure SafeDelete_MethodDeclarationAndBody;
     [Test] procedure SafeDelete_VetoesDispatchAndPublished;
@@ -244,6 +245,54 @@ begin
   Assert.AreEqual('  L := TStringList.Create;|  try|    L.Add(''a'');|    if X then|' +
     '    begin|      Y;|    end;|  finally|    L.Free;|  end;|  Z;', string.Join('|', R));
   Assert.IsFalse(PlanWrapTryFinally(Src, 1, 4, '', R, Why), 'begin without its end');
+end;
+
+procedure TIssue11Tests.WrapTryFinally_TheAcquisitionStaysAboveTheTry;
+var
+  Src, R: TArray<string>;
+  Why, Cleanup: string;
+  First0: Integer;
+begin
+  // The reported shape: the user marks the Create line along with the code
+  // that uses it, because that is the object's life. The Create then has to
+  // stay ABOVE the try - inside it, a raising Create leaves Dummy
+  // unassigned and the finally calls Free on it.
+  Src := TArray<string>.Create('  Dummy := TBlub.Create;', '  Dummy.DoSomething;',
+    '  Dummy.MoreWork;', '  Z;');
+
+  First0 := 0;
+  Cleanup := ResolveWrapCleanup(Src, First0, 2, Why);
+  Assert.AreEqual('', Why, 'nothing to refuse here');
+  Assert.AreEqual('Dummy.Free', Cleanup, 'the first selected line names it');
+  Assert.AreEqual(1, First0, 'and it is not wrapped itself');
+  Assert.IsTrue(PlanWrapTryFinally(Src, First0, 2, Cleanup, R, Why), Why);
+  Assert.AreEqual('  Dummy := TBlub.Create;|  try|    Dummy.DoSomething;|' +
+    '    Dummy.MoreWork;|  finally|    Dummy.Free;|  end;|  Z;',
+    string.Join('|', R), 'the Create stands above the try');
+
+  // THE OLD WAY STILL WORKS: marking only what follows the Create reads it
+  // where it already stands, one line above the selection.
+  First0 := 1;
+  Cleanup := ResolveWrapCleanup(Src, First0, 2, Why);
+  Assert.AreEqual('Dummy.Free', Cleanup, 'read from above the selection');
+  Assert.AreEqual(1, First0, 'and nothing moves');
+
+  // A blank line between the two does not hide it, a comment does - and
+  // then the planner writes its TODO instead of inventing a release.
+  Src := TArray<string>.Create('  L := TStringList.Create;', '', '  L.Add(''a'');');
+  First0 := 2;
+  Assert.AreEqual('L.Free', ResolveWrapCleanup(Src, First0, 2, Why), 'blank line skipped');
+  Src := TArray<string>.Create('  L := TStringList.Create;', '  // why', '  L.Add(''a'');');
+  First0 := 2;
+  Assert.AreEqual('', ResolveWrapCleanup(Src, First0, 2, Why), 'a comment is not a statement');
+
+  // ONLY the acquisition selected: there is nothing to protect, and
+  // wrapping it alone would produce exactly the anti-pattern.
+  Src := TArray<string>.Create('  Dummy := TBlub.Create;', '  Dummy.DoSomething;');
+  First0 := 0;
+  Assert.AreEqual('', ResolveWrapCleanup(Src, First0, 0, Why), 'no cleanup');
+  Assert.IsTrue(Why.Contains('nothing but'), Why);
+  Assert.IsTrue(Why.Contains('stays above the try'), Why);
 end;
 
 procedure TIssue11Tests.WrapTryFinally_RefusesASoleBranchBody;

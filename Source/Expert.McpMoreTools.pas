@@ -2427,9 +2427,10 @@ function ToolWrapTryFinally(AArgs: TJSONObject; AStop: THandle): string;
 var
   F, Cleanup, Err, Msg, Why, Content: string;
   From1, To1: Integer;
-  DoApply, Planned, HadCleanup: Boolean;
+  DoApply, Planned, HadCleanup, MovedPast: Boolean;
   NewLines: TArray<string>;
 begin
+  MovedPast := False;
   F := ArgStr(AArgs, 'file');
   From1 := ArgInt(AArgs, 'from_line');
   To1 := ArgInt(AArgs, 'to_line', From1);
@@ -2458,15 +2459,16 @@ begin
         Msg := Format('to_line %d is beyond the file (%d lines)', [To1, Length(Lines)]);
         Exit;
       end;
-      if not HadCleanup then
-        // the statement before the range names what to release
-        for var I := From1 - 2 downto 0 do
-          if Trim(Lines[I]) <> '' then
-          begin
-            Cleanup := InferCleanup(Lines[I]);
-            Break;
-          end;
-      Planned := PlanWrapTryFinally(Lines, From1 - 1, To1 - 1, Cleanup, NewLines, Why);
+      // ONE rule for both faces of this refactoring (see ResolveWrapCleanup):
+      // it answers what releases the block, and moves the first line past an
+      // acquisition that was named in the range - an explicit "cleanup" says
+      // what to release, not that the Create belongs inside the try.
+      var First0 := From1 - 1;
+      var Inferred := ResolveWrapCleanup(Lines, First0, To1 - 1, Msg);
+      if Msg <> '' then Exit;
+      MovedPast := First0 <> From1 - 1;
+      if not HadCleanup then Cleanup := Inferred;
+      Planned := PlanWrapTryFinally(Lines, First0, To1 - 1, Cleanup, NewLines, Why);
     end, True, AStop, Err) then Exit(McpErr(Err));
   if Msg <> '' then Exit(McpErr(Msg));
   if not Planned then
@@ -2478,6 +2480,11 @@ begin
     if not HadCleanup then
       Extra.AddPair('cleanupFrom', 'inferred from the statement before the range - ' +
         'pass "cleanup" to override it');
+    if MovedPast then
+      Extra.AddPair('acquisitionKeptAbove', 'from_line named the acquisition ' +
+        'itself: it stays ABOVE the try, and the wrap starts at the line after ' +
+        'it - inside the try a raising Create would leave the variable ' +
+        'unassigned and the finally would release it');
   end
   else
     Extra.AddPair('cleanup', 'none - a TODO comment is inserted instead; pass ' +

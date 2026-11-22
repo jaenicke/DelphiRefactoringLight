@@ -60,6 +60,26 @@ function PlanExtractVariable(const ALines: TArray<string>; ALine0, AStartCol0,
 ///  that follow APrevStatement ('' when nothing can be inferred).</summary>
 function InferCleanup(const APrevStatement: string): string;
 
+/// <summary>What releases the block, and WHICH lines the try really gets.
+///  The acquisition can stand in two places and both are answered here:
+///
+///  INSIDE the selection, as its first statement - which is what a user
+///  marks who thinks "wrap this object's life". It then moves OUT of the
+///  try (AFIRST0 advances past it), because an acquisition inside the
+///  block is the anti-pattern this refactoring exists to write correctly:
+///  a raising Create would leave the variable unassigned and the finally
+///  would call Free on it.
+///
+///  Or ABOVE the selection, where it already stands - the original rule.
+///
+///  Blank lines are skipped on both paths; anything else (a comment, an
+///  unrelated statement) answers '' and the planner writes its TODO.
+///  AWHY is set when the selection holds NOTHING BUT the acquisition:
+///  there is then nothing to protect, and wrapping it alone would produce
+///  exactly the anti-pattern above.</summary>
+function ResolveWrapCleanup(const ALines: TArray<string>; var AFirst0: Integer;
+  ALast0: Integer; out AWhy: string): string;
+
 /// <summary>ALines with the statements on lines AFirst0..ALast0 wrapped in
 ///  try..finally (cleanup = ACleanup, or a TODO comment when empty). False
 ///  with AWhy when the lines are not a sequence of complete statements
@@ -459,6 +479,40 @@ begin
     if Meth = 'BEGINWRITE' then Exit(Target + '.EndWrite');
     if Meth = 'BEGINREAD' then Exit(Target + '.EndRead');
   end;
+end;
+
+function ResolveWrapCleanup(const ALines: TArray<string>; var AFirst0: Integer;
+  ALast0: Integer; out AWhy: string): string;
+var
+  I, J: Integer;
+begin
+  Result := '';
+  AWhy := '';
+  if (AFirst0 < 0) or (ALast0 > High(ALines)) or (ALast0 < AFirst0) then Exit;
+  // The first statement INSIDE the selection: is it the acquisition itself?
+  I := AFirst0;
+  while (I <= ALast0) and (Trim(ALines[I]) = '') do Inc(I);
+  if I <= ALast0 then
+  begin
+    Result := InferCleanup(ALines[I]);
+    if Result <> '' then
+    begin
+      J := I + 1;
+      while (J <= ALast0) and (Trim(ALines[J]) = '') do Inc(J);
+      if J > ALast0 then
+      begin
+        AWhy := 'the selection holds nothing but "' + Trim(ALines[I]) +
+          '" - select the statements that have to run under its protection ' +
+          '(that line stays above the try)';
+        Exit('');
+      end;
+      AFirst0 := J;  // it stays ABOVE the try
+      Exit;
+    end;
+  end;
+  // Else the statement above the selection names it, where it already is.
+  for var L := AFirst0 - 1 downto 0 do
+    if Trim(ALines[L]) <> '' then Exit(InferCleanup(ALines[L]));
 end;
 
 function PlanWrapTryFinally(const ALines: TArray<string>; AFirst0, ALast0: Integer;
@@ -1335,15 +1389,16 @@ begin
     ShowThemedMessage('Wrap in try..finally: the file is not open in the editor.');
     Exit;
   end;
-  // the statement before the selection names what to release
-  Cleanup := '';
-  for var L := SL - 2 downto 0 do
-    if Trim(Lines[L]) <> '' then
-    begin
-      Cleanup := InferCleanup(Lines[L]);
-      Break;
-    end;
-  if not PlanWrapTryFinally(Lines, SL - 1, EL - 1, Cleanup, NewLines, Why) then
+  // What releases the block - and, when the acquisition was selected along
+  // with it, the first line moves past it so it stays above the try.
+  var First0 := SL - 1;
+  Cleanup := ResolveWrapCleanup(Lines, First0, EL - 1, Why);
+  if Why <> '' then
+  begin
+    ShowThemedMessage('Wrap in try..finally: ' + Why + '.');
+    Exit;
+  end;
+  if not PlanWrapTryFinally(Lines, First0, EL - 1, Cleanup, NewLines, Why) then
   begin
     ShowThemedMessage('Wrap in try..finally not possible: ' + Why + '.');
     Exit;

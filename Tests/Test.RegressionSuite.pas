@@ -683,6 +683,7 @@ type
     ///  starts at the first statement carries no leading whitespace, and
     ///  the call went in at column 1.</summary>
     [Test] procedure TheCallKeepsTheCodesOwnIndentation;
+    [Test] procedure AWholeLineSelectionIsNotCodeAfterIt;
     /// <summary>Forum 2026-10-04: a block that assigns the enclosing
     ///  FUNCTION's Result was extracted into a PROCEDURE with a local
     ///  variable named Result - of the right type, so it compiles, and the
@@ -6143,6 +6144,49 @@ begin
     'fallback: the smallest indentation of the selected text');
   Assert.AreEqual('', CallIndentFor(nil, ''),
     'nothing to go by at all');
+end;
+
+procedure TExtractAndCompletionTests.AWholeLineSelectionIsNotCodeAfterIt;
+var
+  Lines: TArray<string>;
+  EL, EC: Integer;
+begin
+  // The reported unit: the block is lines 3..4, and "end;" follows it.
+  Lines := ['procedure TFoo.Bar;', 'begin', '  N := 0;', '  Inc(N);', 'end;'];
+
+  // DRAGGED OVER WHOLE LINES: the IDE reports the end as column 1 of the
+  // line AFTER the block. Both halves have to move - the line AND the
+  // column - or the check reads line 4 from column 1, i.e. the whole
+  // statement, as code that follows the selection (user report).
+  EL := 5; EC := 1;
+  NormalizeWholeLineSelection(Lines, 3, EL, EC);
+  Assert.AreEqual(4, EL, 'the line after the block is not part of it');
+  Assert.AreEqual(Length(Lines[3]) + 1, EC, 'and the end is the end of line 4');
+  Assert.AreEqual('', SelectionBoundaryProblem(Lines, 3, 1, EL, EC),
+    'a clean whole-line block is extractable - the reported case');
+
+  // DRAGGED TO THE LAST CHARACTER: what the user had to do by hand.
+  // Same answer, so neither way of selecting is privileged.
+  EL := 4; EC := Length(Lines[3]) + 1;
+  NormalizeWholeLineSelection(Lines, 3, EL, EC);
+  Assert.AreEqual(4, EL, 'nothing to correct here');
+  Assert.AreEqual('', SelectionBoundaryProblem(Lines, 3, 1, EL, EC),
+    'dragged to the last character');
+
+  // AND THE GUARD STILL BITES: M37a is why this check exists. Picking
+  // "Inc(N);" out of a line that also holds DoA must stay refused, or the
+  // apply deletes DoA without putting it in the new routine.
+  Lines := ['procedure TFoo.Bar;', 'begin', '  DoA; Inc(N);', 'end;'];
+  Assert.IsTrue(ContainsText(SelectionBoundaryProblem(Lines, 3, 8, 3, 16), 'before'),
+    'code before the selection is still refused');
+  Assert.IsTrue(ContainsText(SelectionBoundaryProblem(Lines, 3, 3, 3, 7), 'after'),
+    'code after the selection is still refused');
+
+  // A selection that ends at column 1 of its OWN first line is empty, not
+  // a whole-line block: it must not reach back above the start.
+  EL := 3; EC := 1;
+  NormalizeWholeLineSelection(Lines, 3, EL, EC);
+  Assert.AreEqual(3, EL, 'the end never moves above the start');
 end;
 
 { TMethodEditTests }

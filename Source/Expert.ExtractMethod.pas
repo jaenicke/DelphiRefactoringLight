@@ -244,6 +244,25 @@ function ParamTypeRefusesExtraction(const ATypeName: string;
 function PlanLocalVarRemoval(const AFileLines: TArray<string>; AHeaderLine: Integer;
   const ANames: TArray<string>): TArray<TPair<Integer, string>>;
 
+/// <summary>Brings a selection the IDE reports as ending in COLUMN 1 OF THE
+///  NEXT LINE - which is what dragging over whole lines produces, and what
+///  Shift+Down writes - to the end of the last line it really covers.
+///  Without the COLUMN half of that correction the boundary check below
+///  reads the whole last line as "code after the selection" and refuses a
+///  clean whole-line block: the user then has to drag to the last
+///  character of the last line (user report 2026-11-22).</summary>
+procedure NormalizeWholeLineSelection(const ALines: TArray<string>;
+  AStartLine: Integer; var AEndLine, AEndCol: Integer);
+
+/// <summary>'' when the selection covers its first and last line completely
+///  (only whitespace before AStartCol and after AEndCol), else what stands
+///  outside it. The apply works on whole lines, so anything else would be
+///  deleted without turning up in the new routine (audit #39, M37a).
+///  Call NormalizeWholeLineSelection first - this function reads AEndCol
+///  as a real column of AEndLine.</summary>
+function SelectionBoundaryProblem(const ALines: TArray<string>;
+  AStartLine, AStartCol, AEndLine, AEndCol: Integer): string;
+
 implementation
 
 uses
@@ -1067,22 +1086,30 @@ begin
   Result := StringOfChar(' ', MinI);
 end;
 
-function BoundaryCodeOutsideSelection(const AFile: string;
+procedure NormalizeWholeLineSelection(const ALines: TArray<string>;
+  AStartLine: Integer; var AEndLine, AEndCol: Integer);
+begin
+  // Column 1 means the selection stops BEFORE that line's first character,
+  // so the line it names is not part of it.
+  if (AEndCol > 1) or (AEndLine <= AStartLine) then Exit;
+  Dec(AEndLine);
+  if (AEndLine >= 1) and (AEndLine <= Length(ALines)) then
+    AEndCol := Length(ALines[AEndLine - 1]) + 1
+  else
+    AEndCol := MaxInt;  // no lines to measure against: nothing is "after" it
+end;
+
+function SelectionBoundaryProblem(const ALines: TArray<string>;
   AStartLine, AStartCol, AEndLine, AEndCol: Integer): string;
-var
-  Content: string;
-  Lines: TArray<string>;
 begin
   Result := '';
-  if (Editor = nil) or not Editor.ReadEditorContent(AFile, Content) then Exit;
-  Lines := Content.Replace(#13#10, #10).Replace(#13, #10).Split([#10]);
-  if (AStartLine < 1) or (AStartLine > Length(Lines)) then Exit;
-  if (AEndLine < 1) or (AEndLine > Length(Lines)) then Exit;
-  var Before := Copy(Lines[AStartLine - 1], 1, Max(0, AStartCol - 1));
+  if (AStartLine < 1) or (AStartLine > Length(ALines)) then Exit;
+  if (AEndLine < 1) or (AEndLine > Length(ALines)) then Exit;
+  var Before := Copy(ALines[AStartLine - 1], 1, Max(0, AStartCol - 1));
   if Trim(Before) <> '' then
     Exit(Format('line %d holds code before the selection ("%s")',
       [AStartLine, Trim(Before)]));
-  var Tail := Copy(Lines[AEndLine - 1], AEndCol, MaxInt);
+  var Tail := Copy(ALines[AEndLine - 1], AEndCol, MaxInt);
   if Trim(Tail) <> '' then
     Exit(Format('line %d holds code after the selection ("%s")',
       [AEndLine, Trim(Tail)]));
@@ -1099,17 +1126,26 @@ begin
     MessageDlg('Please select the code block to extract first.', mtInformation, [mbOK], 0);
     Exit;
   end;
-  // If the selection ends at the start of the next line (EndCol=1),
-  // that line does NOT belong to the selection
-  if AInfo.EndCol = 1 then Dec(AInfo.EndLine);
   if Trim(AInfo.SelectedText) = '' then begin MessageDlg('Selection is empty.', mtWarning, [mbOK], 0); Exit; end;
+  // THE BUFFER, read ONCE: the whole-line normalisation, the boundary check
+  // and the call's indentation all measure against the same text.
+  var FileLines: TArray<string> := nil;
+  var FileText := '';
+  if (Editor <> nil) and Editor.ReadEditorContent(AInfo.FileName, FileText) then
+    FileLines := FileText.Replace(#13#10, #10).Replace(#13, #10).Split([#10]);
+  // A selection over whole lines ends in column 1 of the NEXT line - that
+  // line is not part of it, and the end is the end of the line before.
+  NormalizeWholeLineSelection(FileLines, AInfo.StartLine, AInfo.EndLine, AInfo.EndCol);
   // THE APPLY REPLACES WHOLE LINES (StartLine,1 .. EndLine+1,1), while
   // only the SELECTION is analysed - so code left of the start or right
   // of the end on those lines was deleted and did not turn up in the new
   // routine either (audit #39, M37a). Selecting "DoB; DoC;" out of
-  // "DoA; DoB; DoC;" silently lost DoA.
-  var Outside := BoundaryCodeOutsideSelection(AInfo.FileName,
-    AInfo.StartLine, AInfo.StartCol, AInfo.EndLine, AInfo.EndCol);
+  // "DoA; DoB; DoC;" silently lost DoA. No buffer: no check, never a
+  // refusal we cannot justify.
+  var Outside := '';
+  if FileLines <> nil then
+    Outside := SelectionBoundaryProblem(FileLines,
+      AInfo.StartLine, AInfo.StartCol, AInfo.EndLine, AInfo.EndCol);
   if Outside <> '' then
   begin
     MessageDlg('This selection cannot be extracted: ' + Outside + '.' + sLineBreak +
@@ -1123,13 +1159,8 @@ begin
   // starts at the first statement begins after the leading blanks, and the
   // call then went in at column 1.
   var BlockLines: TArray<string> := nil;
-  var FileText := '';
-  if (Editor <> nil) and Editor.ReadEditorContent(AInfo.FileName, FileText) then
-  begin
-    var FL := FileText.Replace(#13#10, #10).Replace(#13, #10).Split([#10]);
-    for var I := AInfo.StartLine to AInfo.EndLine do
-      if (I >= 1) and (I <= Length(FL)) then BlockLines := BlockLines + [FL[I - 1]];
-  end;
+  for var I := AInfo.StartLine to AInfo.EndLine do
+    if (I >= 1) and (I <= Length(FileLines)) then BlockLines := BlockLines + [FileLines[I - 1]];
   AInfo.Indent := CallIndentFor(BlockLines, AInfo.SelectedText);
   AInfo.MethodName := 'ExtractedMethod';
   Result := True;

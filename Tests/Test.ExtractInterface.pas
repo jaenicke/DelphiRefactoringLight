@@ -78,6 +78,12 @@ type
     ///  base class - and a base nobody can resolve is reported as
     ///  unknown instead of being guessed at.</summary>
     [Test] procedure WhoProvidesIInterfaceIsDecidedFromEvidence_Issue46;
+
+    /// <summary>Issue #59: the properties may be grouped at the END of the
+    ///  interface. The accessors a property needs are METHODS and stay
+    ///  with them; with the option off the order is the class's own, byte
+    ///  for byte as before.</summary>
+    [Test] procedure PropertiesCanBeGroupedAtTheEnd_Issue59;
     /// <summary>And the offer for a TObject-like base: the header is
     ///  rewritten to derive from TInterfacedObject, the interfaces
     ///  behind the base stay, the modifier keeps its place, and the
@@ -671,8 +677,77 @@ begin
   // Exactly what ToolExtractInterface reads.
   for var Needed in ['file', 'line', 'interface_name', 'target_file',
     'members', 'add_to_existing', 'change_base_to', 'add_iinterface',
-    'apply'] do
+    'group_properties', 'apply'] do
     Assert.IsTrue(Declares(Needed), Needed + ' is declared');
+end;
+
+procedure TExtractInterfaceTests.PropertiesCanBeGroupedAtTheEnd_Issue59;
+var
+  Info: TExtractInterfaceInfo;
+  Ungrouped, Grouped: string;
+begin
+  // A class whose members alternate: method, property, method, field -
+  // so grouping really has to move something.
+  Assert.IsTrue(TExtractInterfaceEngine.ParseClassAtLine([
+    'unit W;',                                       // 1
+    'interface',                                     // 2
+    'type',                                          // 3
+    '  TWorker = class(TInterfacedObject)',          // 4
+    '  private',                                     // 5
+    '    FCount: Integer;',                          // 6
+    '    function GetName: string;',                 // 7
+    '  public',                                      // 8
+    '    procedure Run;',                            // 9
+    '    property Name: string read GetName;',       // 10
+    '    procedure Stop;',                           // 11
+    '  end;',                                        // 12
+    'implementation',                                // 13
+    'end.'], '', 4, Info));
+  for var I := 0 to High(Info.Members) do
+    Info.Members[I].Selected := not SameText(Info.Members[I].Name, 'FCount');
+  Info.InterfaceName := 'IWorker';
+  Info.Guid := '{00000000-0000-0000-0000-000000000001}';
+
+  Info.GroupProperties := False;
+  Ungrouped := TExtractInterfaceEngine.BuildInterfaceText(Info);
+  // Off = the declaration order of the class, the property between the
+  // two procedures. That is what every existing extraction produces.
+  Assert.AreEqual(
+    '  IWorker = interface' + sLineBreak +
+    '    [''{00000000-0000-0000-0000-000000000001}'']' + sLineBreak +
+    '    function GetName: string;' + sLineBreak +
+    '    procedure Run;' + sLineBreak +
+    '    property Name: string read GetName;' + sLineBreak +
+    '    procedure Stop;' + sLineBreak +
+    '  end;', Ungrouped, False, 'unchanged with the option off');
+
+  Info.GroupProperties := True;
+  Grouped := TExtractInterfaceEngine.BuildInterfaceText(Info);
+  Assert.AreEqual(
+    '  IWorker = interface' + sLineBreak +
+    '    [''{00000000-0000-0000-0000-000000000001}'']' + sLineBreak +
+    '    function GetName: string;' + sLineBreak +
+    '    procedure Run;' + sLineBreak +
+    '    procedure Stop;' + sLineBreak +
+    '    property Name: string read GetName;' + sLineBreak +
+    '  end;', Grouped, False,
+    'the property moves to the end, its getter stays with the methods');
+
+  // A FIELD becomes getter + setter + property: the two methods stay
+  // where they are and only the property travels.
+  for var I := 0 to High(Info.Members) do
+    Info.Members[I].Selected := SameText(Info.Members[I].Name, 'FCount') or
+      SameText(Info.Members[I].Name, 'Run');
+  Grouped := TExtractInterfaceEngine.BuildInterfaceText(Info);
+  Assert.AreEqual(
+    '  IWorker = interface' + sLineBreak +
+    '    [''{00000000-0000-0000-0000-000000000001}'']' + sLineBreak +
+    '    function GetCount: Integer;' + sLineBreak +
+    '    procedure SetCount(const AValue: Integer);' + sLineBreak +
+    '    procedure Run;' + sLineBreak +
+    '    property Count: Integer read GetCount write SetCount;' + sLineBreak +
+    '  end;', Grouped, False,
+    'a synthesised pair stays with the methods');
 end;
 
 initialization

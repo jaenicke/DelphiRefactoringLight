@@ -213,6 +213,17 @@ type
     ///  class whose ancestor has to stay (user, 2026-10-17: "Wir koennen
     ///  das doch direkt selbst machen").</summary>
     AddIInterface: Boolean;
+    /// <summary>Issue #60: types the interface needs that the SOURCE unit
+    ///  itself declares. Filled by the APPLY (empty in a preview, like
+    ///  IInterface is filled by the wizard and not by ParseClassAtLine): a
+    ///  uses entry back to that unit would be a circular reference, so the
+    ///  new unit does not compile until they are moved by hand.</summary>
+    SourceUnitTypes: TArray<string>;
+    /// <summary>Issue #59: put every PROPERTY of the interface at its end,
+    ///  behind the methods, instead of beside the member it came from. The
+    ///  accessors a property needs stay with the methods - they are
+    ///  methods. Off keeps the declaration order of the class.</summary>
+    GroupProperties: Boolean;
   end;
 
   TExtractInterfaceEngine = class
@@ -1145,11 +1156,30 @@ end;
 
 class function TExtractInterfaceEngine.BuildInterfaceText(
   const AInfo: TExtractInterfaceInfo): string;
+type
+  // Issue #59: every line is remembered with what it IS, so the order can
+  // be the class's (the default) or methods-then-properties - without a
+  // second builder that could drift from this one.
+  TIntfLine = record
+    Text: string;
+    IsProperty: Boolean;
+  end;
 var
   SB: TStringBuilder;
   Emitted: TStringList;
   M: TClassMember;
   Pn, Getter, Setter, TN, Indent: string;
+  Body: TArray<TIntfLine>;
+
+  procedure Emit(const AText: string; AIsProperty: Boolean = False);
+  var
+    L: TIntfLine;
+  begin
+    L.Text := AText;
+    L.IsProperty := AIsProperty;
+    Body := Body + [L];
+  end;
+
 begin
   Indent := '    ';
   SB := TStringBuilder.Create;
@@ -1169,7 +1199,7 @@ begin
       case M.Kind of
         mkMethod:
         begin
-          SB.Append(Indent).Append(M.Signature).Append(';').AppendLine;
+          Emit(Indent + M.Signature + ';');
           Emitted.Add(M.Signature);
         end;
 
@@ -1179,14 +1209,10 @@ begin
           Getter := AccessorName('Get', Pn);
           Setter := AccessorName('Set', Pn);
           TN := M.TypeName;
-          SB.Append(Indent).Append('function ').Append(Getter)
-            .Append(': ').Append(TN).Append(';').AppendLine;
-          SB.Append(Indent).Append('procedure ').Append(Setter)
-            .Append('(const AValue: ').Append(TN).Append(');').AppendLine;
-          SB.Append(Indent).Append('property ').Append(Pn)
-            .Append(': ').Append(TN)
-            .Append(' read ').Append(Getter)
-            .Append(' write ').Append(Setter).Append(';').AppendLine;
+          Emit(Indent + 'function ' + Getter + ': ' + TN + ';');
+          Emit(Indent + 'procedure ' + Setter + '(const AValue: ' + TN + ');');
+          Emit(Indent + 'property ' + Pn + ': ' + TN + ' read ' + Getter +
+            ' write ' + Setter + ';', True);
         end;
 
         mkProperty:
@@ -1206,37 +1232,40 @@ begin
                    SameText(A.Name, AccName) and
                    (Emitted.IndexOf(A.Signature) < 0) then
                 begin
-                  SB.Append(Indent).Append(A.Signature).Append(';').AppendLine;
+                  Emit(Indent + A.Signature + ';');
                   Emitted.Add(A.Signature);
                 end;
             end;
-            SB.Append(Indent).Append(M.Signature).Append(';').AppendLine;
+            Emit(Indent + M.Signature + ';', True);
           end
           else
           begin
             Pn := M.ExposedName;
             Getter := AccessorName('Get', Pn);
             TN := M.TypeName;
-            SB.Append(Indent).Append('function ').Append(Getter)
-              .Append(': ').Append(TN).Append(';').AppendLine;
+            Emit(Indent + 'function ' + Getter + ': ' + TN + ';');
             if not M.IsReadOnly then
             begin
               Setter := AccessorName('Set', Pn);
-              SB.Append(Indent).Append('procedure ').Append(Setter)
-                .Append('(const AValue: ').Append(TN).Append(');').AppendLine;
-              SB.Append(Indent).Append('property ').Append(Pn)
-                .Append(': ').Append(TN)
-                .Append(' read ').Append(Getter)
-                .Append(' write ').Append(Setter).Append(';').AppendLine;
+              Emit(Indent + 'procedure ' + Setter + '(const AValue: ' + TN + ');');
+              Emit(Indent + 'property ' + Pn + ': ' + TN + ' read ' + Getter +
+                ' write ' + Setter + ';', True);
             end
             else
-              SB.Append(Indent).Append('property ').Append(Pn)
-                .Append(': ').Append(TN)
-                .Append(' read ').Append(Getter).Append(';').AppendLine;
+              Emit(Indent + 'property ' + Pn + ': ' + TN + ' read ' + Getter +
+                ';', True);
           end;
         end;
       end;
     end;
+    // Grouping OFF writes exactly the order the lines were collected in,
+    // so the output is unchanged for everyone who does not ask for it.
+    for var L in Body do
+      if not (AInfo.GroupProperties and L.IsProperty) then
+        SB.Append(L.Text).AppendLine;
+    if AInfo.GroupProperties then
+      for var L in Body do
+        if L.IsProperty then SB.Append(L.Text).AppendLine;
     SB.Append('  end;');
     Result := SB.ToString;
   finally

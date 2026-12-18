@@ -24,7 +24,7 @@ uses
   // constant fixture names in its own request builder.
   DUnitX.TestFramework, System.SysUtils, Expert.UsesCleanup,
   Expert.StatementRefactor,
-  Expert.EditorHelperIntf;
+  Expert.EditorHelperIntf, Expert.UnitUsageProbe;
 
 type
   [TestFixture]
@@ -914,6 +914,11 @@ type
     ///  them - nor did the banner comment in front of them belong to the
     ///  routine it documents.</summary>
     [Test] procedure AConstructorEndsTheSectionAboveIt;
+    /// <summary>Issue #61: "File > New > Unit" + Ctrl-S opened the rename
+    ///  dialog for a unit that had never been saved - and its preview
+    ///  could only be cancelled. Two facts decide whether a module rename
+    ///  is worth asking about, and BOTH are needed.</summary>
+    [Test] procedure AUnitThatWasNeverSavedIsNoRename;
     [Test] procedure WhatWouldNotCompileIsRefusedWithAReason;
     /// <summary>Request 2026-10-16: the value is the user's, not the
     ///  selection's - and without a selection the whole thing is defined
@@ -7828,6 +7833,26 @@ begin
   Assert.IsFalse(PlanDeclare(Lines, ReqFor(Lines, 21, Col, Col + 4, 'SNotFound', '',
     dplImplementation, dsResourceString, False), Plan, Why));
   Assert.IsTrue(Why.Contains('string literal'), Why);
+end;
+
+procedure TDeclareConstantTests.AUnitThatWasNeverSavedIsNoRename;
+begin
+  // File > New > Unit, then Ctrl-S: the file existed neither when the
+  // watcher attached nor at the rename - the reported case.
+  Assert.IsTrue(RenamedUnitWasNeverSaved(False, False),
+    'a unit created in memory and saved under a name is no rename');
+  // "Save As" of a SAVED unit: the old file is still there afterwards,
+  // because Save As writes a new one.
+  Assert.IsFalse(RenamedUnitWasNeverSaved(True, True),
+    'Save As of a saved unit IS a rename');
+  // A project-manager rename really moves the file, so it is gone NOW -
+  // and that one must still be asked about, because other units name it.
+  Assert.IsFalse(RenamedUnitWasNeverSaved(True, False),
+    'the file moved: other units still reference the committed name');
+  // The fourth combination cannot happen (a file that was not there and
+  // is now), and the safe answer for it is the same: ask.
+  Assert.IsFalse(RenamedUnitWasNeverSaved(False, True),
+    'a file that exists is a file');
 end;
 
 procedure TDeclareConstantTests.AConstructorEndsTheSectionAboveIt;

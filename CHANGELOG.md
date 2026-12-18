@@ -6,6 +6,37 @@ development builds and were never released.
 
 ---
 
+## 2.22.0 - 2026-12-18
+
+**Three more of the reported issues.**
+
+*A new unit is not a rename* (issue #61, MHumm): "File > New > Unit" plus
+Ctrl-S opened the rename dialog for a unit that had never been saved, and
+its preview could only be cancelled. Two facts now decide whether a module
+rename is worth asking about at all - whether the old file existed when the
+watcher attached, and whether it exists at the moment of the rename. Only
+"never, and still not" is a unit that was never saved; a project-manager
+rename, which really moves the file, still opens the dialog. And when the
+dialog DOES open it says which of the two reasons brought it there: a real
+reference, naming the file, or no answer within the probe's time budget.
+That is what made the old behaviour read as "it happens sometimes".
+
+*Extract interface can group the properties at the end* (issue #59, MHumm):
+a box in the dialog, remembered like the rename dialog's own, and
+`group_properties` on the MCP tool. The accessors a property needs stay with
+the methods - they are methods. Off, which is the default, keeps the
+declaration order of the class byte for byte.
+
+*And it says when the new unit cannot compile* (issue #60, MHumm): a type
+the extracted interface needs that the SOURCE unit itself declares cannot be
+reached with a uses entry - both interface clauses would name each other,
+which is F2047 - so it is deliberately not added. Until now that happened in
+silence and the new unit simply did not compile. The types are named, in the
+message after the extraction and in the tool's answer. Moving them along
+automatically is still open.
+
+---
+
 ## 2.21.1 - 2026-12-18
 
 **Two reported defects, both of which produced code that does not

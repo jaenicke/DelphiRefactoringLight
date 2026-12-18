@@ -43,6 +43,11 @@ type
   private
     FOwner: TUnitRenameWatcher;
     FCurrentFileName: string;
+    /// <summary>Did FCurrentFileName exist on disk when this notifier was
+    ///  attached? A unit created with File > New lives in memory only, and
+    ///  that is what tells it from a unit whose file is really being
+    ///  renamed (issue #61).</summary>
+    FFileExistedAtAttach: Boolean;
   public
     constructor Create(AOwner: TUnitRenameWatcher; const ACurrentFileName: string);
     // IOTANotifier - TNotifierObject's no-op is not enough here, see
@@ -104,8 +109,11 @@ type
     procedure AttachToModule(AModule: IOTAModule);
 
     /// <summary>Called by TModuleRenameNotifier when the IDE renames a
-    ///  module. Forwards the event to the rename wizard.</summary>
-    procedure HandleRename(const AOldFileName, ANewFileName: string);
+    ///  module. Forwards the event to the rename wizard - unless the old
+    ///  name was never a file (issue #61). AOLDFILEWASONDISK is what the
+    ///  notifier saw when it attached.</summary>
+    procedure HandleRename(const AOldFileName, ANewFileName: string;
+      AOldFileWasOnDisk: Boolean);
 
     /// <summary>Called by TIdeFileNotifier when a file is opened in the
     ///  IDE. Attaches a per-module notifier if possible.</summary>
@@ -119,8 +127,8 @@ implementation
 
 uses
   Expert.WorkerLatch,
-  System.SysUtils,
-  Expert.RenameWizard;
+  System.SysUtils, System.IOUtils,
+  Expert.RenameWizard, Expert.UnitUsageProbe;
 
 { TModuleRenameNotifier }
 
@@ -129,6 +137,8 @@ begin
   inherited Create;
   FOwner := AOwner;
   FCurrentFileName := ACurrentFileName;
+  FFileExistedAtAttach := (ACurrentFileName <> '') and
+    TFile.Exists(ACurrentFileName);
 end;
 
 function TModuleRenameNotifier.CheckOverwrite: Boolean;
@@ -149,11 +159,16 @@ end;
 procedure TModuleRenameNotifier.ModuleRenamed(const NewName: string);
 var
   OldName: string;
+  Existed: Boolean;
 begin
   OldName := FCurrentFileName;
+  Existed := FFileExistedAtAttach;
   FCurrentFileName := NewName;
+  // From here on the module HAS a file, so a second Save As is an
+  // ordinary rename.
+  FFileExistedAtAttach := True;
   if (FOwner <> nil) and (OldName <> '') and not SameText(OldName, NewName) then
-    FOwner.HandleRename(OldName, NewName);
+    FOwner.HandleRename(OldName, NewName, Existed);
 end;
 
 { TIdeFileNotifier }
@@ -388,7 +403,8 @@ begin
     end);
 end;
 
-procedure TUnitRenameWatcher.HandleRename(const AOldFileName, ANewFileName: string);
+procedure TUnitRenameWatcher.HandleRename(const AOldFileName, ANewFileName: string;
+  AOldFileWasOnDisk: Boolean);
 var
   OldUnit, NewUnit: string;
 begin
@@ -400,6 +416,14 @@ begin
 
   // Same unit name (e.g. moved to a different folder) - nothing to do.
   if SameText(OldUnit, NewUnit) or (OldUnit = '') or (NewUnit = '') then
+    Exit;
+
+  // ISSUE #61: "File > New > Unit" + Ctrl-S is not a rename. The unit
+  // existed in memory only, so no committed reference to its name can
+  // exist and the dialog could only ever be cancelled - and the IDE
+  // rewrites its own project entry itself.
+  if RenamedUnitWasNeverSaved(AOldFileWasOnDisk,
+    (AOldFileName <> '') and TFile.Exists(AOldFileName)) then
     Exit;
 
   // HARD RULE (learned the expensive way): a TThread.Queue/ForceQueue proc

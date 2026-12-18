@@ -1353,6 +1353,12 @@ const
     '_AddRef, _Release and the reference counting go into the class and its ' +
     'ancestor stays. The other half of what \"iinterface\" offers; use ' +
     'this where change_base_to would drop a base class that matters."},' +
+    '"group_properties":{"type":"boolean","description":"Put every ' +
+    'property of the interface at its END, behind the methods, instead of ' +
+    'beside the member it came from; the accessors a property needs stay ' +
+    'with the methods. Default false = the declaration order of the class. ' +
+    'The IDE dialog remembers its own box, this argument does not read ' +
+    'it."},' +
     ApplyFreshProp + ',' + InstanceProp + '},"required":["file","line"]}}' +
     ',' +
     '{"name":"add_iinterface","description":"Adds IInterface support to a class that ' +

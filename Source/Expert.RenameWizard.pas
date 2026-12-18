@@ -307,9 +307,22 @@ begin
   // spent, unreadable file) keeps the old behaviour - the dialog opens.
   var HitFile := '';
   var ProbeMs := 0;
-  if ProbeUnitUsage(Editor.GetProjectSourceFiles, AOldUnitName,
-    DefaultUnitUsageBudgetMs, HitFile, ProbeMs) = uurUnused then
+  var Usage := ProbeUnitUsage(Editor.GetProjectSourceFiles, AOldUnitName,
+    DefaultUnitUsageBudgetMs, HitFile, ProbeMs);
+  if Usage = uurUnused then
     Exit;
+  // ...and when it DOES open, it says which of the two reasons brought it
+  // here: a real reference, or no answer within the budget. Without that
+  // the only readable symptom was "the dialog appears sometimes"
+  // (issue #61).
+  var WhyOpen := '';
+  if Usage = uurUnknown then
+    WhyOpen := Format('Whether %s is still referenced could not be decided ' +
+      'within %d ms - the dialog opens so nothing is missed.',
+      [AOldUnitName, DefaultUnitUsageBudgetMs])
+  else if HitFile <> '' then
+    WhyOpen := Format('%s is referenced in %s.',
+      [AOldUnitName, ExtractFileName(HitFile)]);
 
   FUnitRenameMode := True;
   try
@@ -324,6 +337,7 @@ begin
       FDialog.OnPreviewRequested := DoPreview;
       FDialog.SetNewName(ANewUnitName);
       TLspManager.Instance.ApplyStatusToCaption(FDialog);
+      if WhyOpen <> '' then FDialog.SetStatus(WhyOpen);
       if FDialog.ShowModal = mrOk then
         ApplyFEdit;
     finally

@@ -3958,7 +3958,7 @@ var
   F, IntfName, Target, Err, RunErr, Text, NewBase: string;
   L1: Integer;
   Members: TArray<string>;
-  AddExisting, DoApply, Ok, AddIIntf: Boolean;
+  AddExisting, DoApply, Ok, AddIIntf, GroupProps: Boolean;
   Info: TExtractInterfaceInfo;
 begin
   F := ArgStr(AArgs, 'file');
@@ -3973,6 +3973,7 @@ begin
   DoApply := ArgBool(AArgs, 'apply');
   NewBase := Trim(ArgStr(AArgs, 'change_base_to'));
   AddIIntf := ArgBool(AArgs, 'add_iinterface');
+  GroupProps := ArgBool(AArgs, 'group_properties');
   Members := nil;
   var MArr := AArgs.GetValue<TJSONArray>('members', nil);
   if MArr <> nil then
@@ -3986,7 +3987,8 @@ begin
     procedure
     begin
       Ok := ExtractInterfaceHeadless(F, L1, AddExisting, IntfName, Target,
-        Members, not DoApply, Info, Text, RunErr, NewBase, AddIIntf);
+        Members, not DoApply, Info, Text, RunErr, NewBase, AddIIntf,
+        GroupProps);
     end, not DoApply, AStop, Err, 300000) then Exit(McpErr(Err));
   if not Ok then Exit(McpErr(RunErr));
   var Sel := TJSONArray.Create;
@@ -4031,6 +4033,16 @@ begin
       II.AddPair('addedSupport', TJSONBool.Create(True));
     Res.AddPair('iinterface', II);
   end;
+  // Issue #60: a type the interface needs that the SOURCE unit declares
+  // cannot be reached with a uses entry (both clauses would name each
+  // other - F2047), so the new unit does not compile until it is moved.
+  // It used to happen in silence.
+  if Length(Info.SourceUnitTypes) > 0 then
+  begin
+    var SUT := TJSONArray.Create;
+    for var TN in Info.SourceUnitTypes do SUT.Add(TN);
+    Res.AddPair('typesDeclaredInTheSourceUnit', SUT);
+  end;
   if DoApply then
     Res.AddPair('note', IfThen(TargetExisted and not AddExisting,
       'The target unit already existed, so the interface was ADDED to it ' +
@@ -4041,7 +4053,11 @@ begin
       IfThen(not Info.IInterface.Ok,
         ' BUT the class cannot implement an interface as it stands: ' +
         Info.IInterface.Reason + ' - ' + Info.IInterface.Offer +
-        ' ("iinterface" says how).'))
+        ' ("iinterface" says how).') +
+      IfThen(Length(Info.SourceUnitTypes) > 0,
+        ' AND the new unit does not compile yet: it names ' +
+        string.Join(', ', Info.SourceUnitTypes) + ', declared in the source unit ' +
+        'itself - see "typesDeclaredInTheSourceUnit".'))
   else
     Res.AddPair('note', 'Nothing was written. "interfaceText" is what the ' +
       'interface would look like; "members" what it would carry (pass ' +

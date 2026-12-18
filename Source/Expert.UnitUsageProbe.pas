@@ -61,6 +61,23 @@ function TextReferencesUnit(const AContent, AUnitName: string): Boolean;
 function ProbeUnitUsage(const AFiles: TArray<string>; const AUnitName: string;
   ABudgetMs: Integer; out AFirstHit: string; out AElapsedMs: Integer): TUnitUsageResult;
 
+/// <summary>Whether the OLD name of a module rename was never a file at
+///  all - then there is nothing to rename and no dialog to open (issue
+///  #61: "File > New > Unit, Ctrl-S, enter a name" opened the rename
+///  dialog, and the preview could only be cancelled).
+///  Two facts decide it, and BOTH are needed - that is the whole rule:
+///  * AEXISTEDATATTACH: did the old file exist when the watcher attached
+///    its notifier to that module? A unit created with File > New lives
+///    in memory only, so no.
+///  * AEXISTSNOW: does it exist at the moment of the rename? After
+///    "Save As" of a SAVED unit the old file is still there (Save As
+///    writes a new one), so yes.
+///  Only "never, and still not" is a unit that was never saved. A
+///  project-manager rename really moves the file, so it is gone NOW but
+///  existed at attach time - and that one still deserves the dialog,
+///  because other units reference its committed name.</summary>
+function RenamedUnitWasNeverSaved(AExistedAtAttach, AExistsNow: Boolean): Boolean;
+
 implementation
 
 uses
@@ -280,6 +297,11 @@ begin
     DiskFiles.Free;
     Seen.Free;
   end;
+end;
+
+function RenamedUnitWasNeverSaved(AExistedAtAttach, AExistsNow: Boolean): Boolean;
+begin
+  Result := (not AExistedAtAttach) and (not AExistsNow);
 end;
 
 end.

@@ -51,6 +51,7 @@ uses
   Expert.SignatureCheck in '..\Source\Expert.SignatureCheck.pas',
   Expert.InterfaceGuidCheck in '..\Source\Expert.InterfaceGuidCheck.pas',
   Expert.StatementRefactor in '..\Source\Expert.StatementRefactor.pas',
+  Expert.UnitUsageProbe in '..\Source\Expert.UnitUsageProbe.pas',
   Expert.SafeDeletePlan in '..\Source\Expert.SafeDeletePlan.pas',
   Expert.PascalScanner in '..\Source\Expert.PascalScanner.pas',
   Expert.IncludeExpansion in '..\Source\Expert.IncludeExpansion.pas',

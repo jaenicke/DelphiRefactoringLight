@@ -45,6 +45,11 @@ type
     FCmbExisting: TComboBox;
 
     FLblMembers: TLabel;
+    /// <summary>Issue #59: "group the properties at the end". Remembered
+    ///  in the settings, because the alternative is ticking it on every
+    ///  extraction - the same complaint the rename dialog's scope and
+    ///  backup boxes answered.</summary>
+    FChkGroupProps: TCheckBox;
     FClb: TCheckListBox;
     FPnlPresets: TPanel;
     FBtnPresetAll: TButton;
@@ -91,6 +96,7 @@ type
     procedure BuildLayout;
     procedure PopulateList;
     procedure RefreshPreview;
+    procedure DoGroupPropsClick(Sender: TObject);
 
     procedure DoCheckClick(Sender: TObject);
     procedure DoNameChange(Sender: TObject);
@@ -161,7 +167,7 @@ implementation
 
 uses
   System.UITypes, System.StrUtils,
-  Expert.DialogHelper, Expert.IdeThemes;
+  Expert.DialogHelper, Expert.IdeThemes, Expert.PluginSettings;
 
 { TExtractInterfaceDialog }
 
@@ -172,6 +178,8 @@ begin
   inherited CreateNew(AOwner);
   FMode := AMode;
   FInfo := AInfo;
+  // Issue #59: remembered, like the rename dialog's own boxes.
+  FInfo.GroupProperties := TPluginSettings.ExtractGroupProperties;
   FExistingList := AExistingInterfaces;
   FSelectionByInterface := TDictionary<string, TArray<Boolean>>.Create;
   if FMode = eimExtractNew then
@@ -302,6 +310,12 @@ begin
   FLblMembers := TLabel.Create(Self); FLblMembers.Parent := PnlTop;
   FLblMembers.SetBounds(Pad, Y, 600, 16);
   FLblMembers.Caption := 'Class members - tick the ones you want exposed via the interface:';
+
+  FChkGroupProps := TCheckBox.Create(Self); FChkGroupProps.Parent := PnlTop;
+  FChkGroupProps.SetBounds(Pad + 620, Y - 2, 260, 20);
+  FChkGroupProps.Caption := 'Group properties at the end';
+  FChkGroupProps.Checked := FInfo.GroupProperties;
+  FChkGroupProps.OnClick := DoGroupPropsClick;
 
   // Bottom button strip. MUST be its own alBottom panel so the buttons
   // get a reserved area; otherwise alClient panels added later cover
@@ -530,6 +544,15 @@ begin
   // what has one.
   FCmbIInterface.ItemIndex := 0;
   DoIInterfaceChoice(nil);
+end;
+
+procedure TExtractInterfaceDialog.DoGroupPropsClick(Sender: TObject);
+begin
+  if FChkGroupProps = nil then Exit;
+  FInfo.GroupProperties := FChkGroupProps.Checked;
+  TPluginSettings.ExtractGroupProperties := FInfo.GroupProperties;
+  TPluginSettings.Save;
+  RefreshPreview;
 end;
 
 procedure TExtractInterfaceDialog.RefreshPreview;

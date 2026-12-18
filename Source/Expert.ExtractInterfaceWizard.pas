@@ -63,12 +63,20 @@ function DelegateIInterfaceHeadless(const AFile: string; ALine1: Integer;
 ///  an interface as it stands (issue #46); '' leaves the ancestor alone.
 ///  AADDIINTERFACE is the other half of that offer: QueryInterface /
 ///  _AddRef / _Release go into the CLASS, its ancestor stays.
+///  AGROUPPROPERTIES puts the interface's properties at its end (issue
+///  #59). The tool decides this per call rather than from the IDE setting
+///  the dialog remembers, so an answer does not depend on hidden state.
+///  AInfo.SourceUnitTypes names the types the interface needs that the
+///  SOURCE unit itself declares (issue #60) - the new unit does not
+///  compile until they are moved, and a uses entry back would be a
+///  circular reference.
 ///  MAIN THREAD.</summary>
 function ExtractInterfaceHeadless(const AFile: string; ALine1: Integer;
   AAddToExisting: Boolean; const AInterfaceName, ATargetFile: string;
   const AMembers: TArray<string>; APreview: Boolean;
   out AInfo: TExtractInterfaceInfo; out AInterfaceText, AError: string;
-  const AChangeBaseTo: string = ''; AAddIInterface: Boolean = False): Boolean;
+  const AChangeBaseTo: string = ''; AAddIInterface: Boolean = False;
+  AGroupProperties: Boolean = False): Boolean;
 
 implementation
 
@@ -236,6 +244,12 @@ type
     /// existing target's uses clause (a conditional clause, say). Named
     /// rather than written in silence.</summary>
     UnresolvedNote: string;
+    /// <summary>Types the interface needs that are declared in the SOURCE
+    ///  unit itself (issue #60). A uses entry back to it cannot be the
+    ///  answer - both clauses would name each other and that is F2047 - so
+    ///  the new unit does not compile until those declarations are moved
+    ///  by hand. It used to happen in silence; now it is reported.</summary>
+    TypesFromSourceUnit: TArray<string>;
   end;
 
 type
@@ -422,7 +436,18 @@ begin
           Inc(AStats.TypesResolved);
           var Path := TLspUri.FileUriToPath(Locs[0].Uri);
           if Path = '' then Continue;
-          if SameText(ExtractFileName(Path), ExtractFileName(ASourceFile)) then Continue;
+          if SameText(ExtractFileName(Path), ExtractFileName(ASourceFile)) then
+          begin
+            // Declared in the unit we are extracting FROM: see
+            // TResolveUsesStats.TypesFromSourceUnit.
+            var KnownType := False;
+            for var Known in AStats.TypesFromSourceUnit do
+              if SameText(Known, Ref.TypeName) then KnownType := True;
+            if not KnownType then
+              AStats.TypesFromSourceUnit := AStats.TypesFromSourceUnit +
+                [Ref.TypeName];
+            Continue;
+          end;
           var UnitName := ChangeFileExt(ExtractFileName(Path), '');
           var UU := UpperCase(UnitName);
           if (UnitName <> '') and not Units.ContainsKey(UU) then
@@ -1273,6 +1298,14 @@ procedure ApplyAddToExisting(const AInfo: TExtractInterfaceInfo;
     var NeededUses: TArray<string> :=
       ResolveUsesViaLsp(AFilteredInfo.SourceFile, AFilteredInfo.Members,
         AStatusCallback, PartialStats);
+    for var TN in PartialStats.TypesFromSourceUnit do
+    begin
+      var KnownType := False;
+      for var Have in AStats.TypesFromSourceUnit do
+        if SameText(Have, TN) then KnownType := True;
+      if not KnownType then
+        AStats.TypesFromSourceUnit := AStats.TypesFromSourceUnit + [TN];
+    end;
     AStats.TypesAttempted := AStats.TypesAttempted + PartialStats.TypesAttempted;
     AStats.TypesResolved := AStats.TypesResolved + PartialStats.TypesResolved;
     if PartialStats.LspAvailable then AStats.LspAvailable := True;
@@ -1483,7 +1516,8 @@ function ExtractInterfaceHeadless(const AFile: string; ALine1: Integer;
   AAddToExisting: Boolean; const AInterfaceName, ATargetFile: string;
   const AMembers: TArray<string>; APreview: Boolean;
   out AInfo: TExtractInterfaceInfo; out AInterfaceText, AError: string;
-  const AChangeBaseTo: string; AAddIInterface: Boolean): Boolean;
+  const AChangeBaseTo: string; AAddIInterface: Boolean;
+  AGroupProperties: Boolean): Boolean;
 var
   Lines: TArray<string>;
   Info: TExtractInterfaceInfo;
@@ -1518,6 +1552,7 @@ begin
   FillIInterfaceVerdict(Lines, Info);
   Info.ChangeBaseTo := AChangeBaseTo;
   Info.AddIInterface := AAddIInterface;
+  Info.GroupProperties := AGroupProperties;
   if AAddToExisting then Info.Mode := eimAddToExisting
   else Info.Mode := eimExtractNew;
 
@@ -1602,6 +1637,7 @@ begin
   try
     if AAddToExisting then ApplyAddToExisting(Info, Stats, nil)
     else ApplyExtractNew(Info, Stats, nil);
+    AInfo.SourceUnitTypes := Stats.TypesFromSourceUnit;
     Result := True;
   except
     on E: Exception do AError := E.ClassName + ': ' + E.Message;
@@ -1722,6 +1758,13 @@ begin
     if Stats.UnresolvedNote <> '' then
       Diag := Diag + sLineBreak + sLineBreak + 'Not added to the target''s ' +
         'uses clause (add them by hand): ' + Stats.UnresolvedNote + '.';
+    if Length(Stats.TypesFromSourceUnit) > 0 then
+      Diag := Diag + sLineBreak + sLineBreak + Format('WARNING: the interface ' +
+        'uses %s, declared in %s itself. A uses entry back to that unit would ' +
+        'be a circular reference, so it was NOT added - move those ' +
+        'declaration(s) into the interface unit (or a third one) to make it ' +
+        'compile.', [string.Join(', ', Stats.TypesFromSourceUnit),
+                     ExtractFileName(Src)]);
     ShowThemedMessage('Interface ' +
       IfThen(AMode = eimExtractNew,
         IfThen(Stats.ExtendedExisting, 'added to the existing unit ',

@@ -57,6 +57,7 @@ type
     class var FScopeIncludeUsedUnits: Boolean;
     class var FRenameScope: Integer;
     class var FRenameBackup: Boolean;
+    class var FExtractGroupProperties: Boolean;
     class var FUsesCleanupKeepUnits: string;
     class var FLineEndingCheck: Boolean;
     class var FLineEndingAutoFix: Boolean;
@@ -166,6 +167,10 @@ type
     ///  combo index (0 = whole project .. 3 = selected units).</summary>
     class property RenameScope: Integer read FRenameScope write FRenameScope;
     class property RenameBackup: Boolean read FRenameBackup write FRenameBackup;
+    /// <summary>Issue #59: the extract-interface dialog's "group
+    ///  properties at the end" box, remembered.</summary>
+    class property ExtractGroupProperties: Boolean
+      read FExtractGroupProperties write FExtractGroupProperties;
 
     /// <summary>Units the uses cleanup must never offer for removal, as
     /// masks separated by ';' ('dxSkin*;MyCompany.Components.*'). The
@@ -369,6 +374,8 @@ begin
         FScopeIncludeUsedUnits);
       FRenameScope := ReadIntDef(Reg, 'RenameScope', FRenameScope);
       FRenameBackup := ReadBoolDef(Reg, 'RenameBackup', FRenameBackup);
+      FExtractGroupProperties := ReadBoolDef(Reg, 'ExtractGroupProperties',
+        FExtractGroupProperties);
       FUsesCleanupKeepUnits := ReadStrDef(Reg, 'UsesCleanupKeepUnits',
         FUsesCleanupKeepUnits);
       FLineEndingCheck := ReadBoolDef(Reg, 'LineEndingCheck', FLineEndingCheck);
@@ -420,6 +427,7 @@ begin
   FScopeIncludeUsedUnits := False;
   FRenameScope := 0;
   FRenameBackup := True;
+  FExtractGroupProperties := False;
   FUsesCleanupKeepUnits := '';
   FLineEndingCheck := True;
   FLineEndingAutoFix := False;
@@ -454,6 +462,8 @@ begin
       FRenameScope := ReadIntDef(Reg, 'RenameScope', FRenameScope);
       if (FRenameScope < 0) or (FRenameScope > 3) then FRenameScope := 0;
       FRenameBackup := ReadBoolDef(Reg, 'RenameBackup', FRenameBackup);
+      FExtractGroupProperties := ReadBoolDef(Reg, 'ExtractGroupProperties',
+        FExtractGroupProperties);
       FUsesCleanupKeepUnits := ReadStrDef(Reg, 'UsesCleanupKeepUnits',
         FUsesCleanupKeepUnits);
       FLineEndingCheck := ReadBoolDef(Reg, 'LineEndingCheck', FLineEndingCheck);
@@ -534,6 +544,11 @@ begin
       'The rename dialog''s "create backup" box, remembered. A backup is ' +
       'written to %LOCALAPPDATA%\DelphiRefactoringLight\backup\<stamp>\ ' +
       'before the first file is changed.'),
+    B('ExtractGroupProperties', 'False',
+      'Extract interface: put every property of the extracted interface at ' +
+      'its END, behind the methods, instead of beside the member it came ' +
+      'from. The accessors a property needs stay with the methods. Off ' +
+      'keeps the declaration order of the class.'),
     S('UsesCleanupKeepUnits', '',
       'Units the uses cleanup must never offer for removal, as masks ' +
       'separated by ";" (dxSkin*;MyCompany.Components.*). For a false ' +
@@ -608,6 +623,7 @@ begin
   else if SameText(AName, 'ScopeIncludeUsedUnits') then AText := BoolToStr(FScopeIncludeUsedUnits, True)
   else if SameText(AName, 'RenameScope') then AText := IntToStr(FRenameScope)
   else if SameText(AName, 'RenameBackup') then AText := BoolToStr(FRenameBackup, True)
+  else if SameText(AName, 'ExtractGroupProperties') then AText := BoolToStr(FExtractGroupProperties, True)
   else if SameText(AName, 'UsesCleanupKeepUnits') then AText := FUsesCleanupKeepUnits
   else if SameText(AName, 'LineEndingCheck') then AText := BoolToStr(FLineEndingCheck, True)
   else if SameText(AName, 'LineEndingAutoFix') then AText := BoolToStr(FLineEndingAutoFix, True)
@@ -687,6 +703,7 @@ begin
   else if SameText(AName, 'ScopeIncludeUsedUnits') then FScopeIncludeUsedUnits := B
   else if SameText(AName, 'RenameScope') then FRenameScope := N
   else if SameText(AName, 'RenameBackup') then FRenameBackup := B
+  else if SameText(AName, 'ExtractGroupProperties') then FExtractGroupProperties := B
   else if SameText(AName, 'UsesCleanupKeepUnits') then FUsesCleanupKeepUnits := Trim(AText)
   else if SameText(AName, 'LineEndingCheck') then FLineEndingCheck := B
   else if SameText(AName, 'LineEndingAutoFix') then FLineEndingAutoFix := B

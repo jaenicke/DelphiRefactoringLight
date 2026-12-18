@@ -6,6 +6,55 @@ development builds and were never released.
 
 ---
 
+## 2.21.1 - 2026-12-18
+
+**Two reported defects, both of which produced code that does not
+compile.**
+
+*Extract Method gave a record back as a `const` parameter* (issue #64,
+MHumm): a block that fills a record's fields from a query was extracted
+with `const Rec`, and the result was "der linken Seite kann nichts
+zugewiesen werden". The write-detection rule only ever recognised an
+identifier with `:=` directly behind it, so `Rec.Id := X` reported
+nothing at all - neither the record nor its field. A write reached
+through a member, an index or a `^` now names the identifier it goes
+through, which also covers `Arr[I] := X` and `P^.X := X`. A call, a
+comparison or an argument stays a read.
+
+*"Declare as constant" put the declaration behind the destructor*
+(issue #57, MHumm): the end of an existing `const` section was looked for
+at the next top-level keyword, and `constructor` / `destructor` were not
+among them - so in a unit whose const section is followed by a
+constructor the section ran to the end of the file. They are now, as is a
+program's own `begin`, and the comment lines in front of such a keyword
+belong to it rather than to the section above: a `{ TFoo }` banner no
+longer pulls the new declaration in behind itself.
+
+---
+
+## 2.21.0 - 2026-11-22
+
+**Wrap in try..finally: the acquisition may be selected.** The cleanup was
+only ever read from the line above the selection, so marking
+`Dummy := TBlub.Create;` itself left the `finally` empty. It is now
+recognised where the user marked it and the acquisition stays ABOVE the
+try, where it belongs - inside it, a raising `Create` would leave the
+variable unassigned and the `finally` would free exactly that. A
+selection holding nothing but the acquisition is refused with its reason.
+
+---
+
+## 2.20.2 - 2026-11-22
+
+**Extract Method refused a whole-line selection.** Dragging over whole
+lines - or Shift+Down - makes the IDE report the selection as ending in
+column 1 of the NEXT line. Only the line was corrected for that, not the
+column, so the boundary check read the whole last line as "code after the
+selection" and refused a block that is perfectly clean. Selecting up to
+the last character was the only way through.
+
+---
+
 ## 2.20.1 - 2026-11-07
 
 The first release since 2.11.1, so it carries everything from 2.12.0 on.

@@ -663,6 +663,12 @@ type
   TExtractAndCompletionTests = class
   public
     [Test] procedure EveryWriteInTheBlockIsFound;
+    /// <summary>Issue #64: a block that fills a RECORD's fields got the
+    ///  record as a const parameter ("der linken Seite kann nichts
+    ///  zugewiesen werden"). The write goes THROUGH the base identifier -
+    ///  a member, an index or a '^' behind it - and that chain was
+    ///  invisible: neither Rec nor Id was reported for "Rec.Id := X".</summary>
+    [Test] procedure AWriteThroughAChainWritesItsBase;
     [Test] procedure AMethodNameMustBeAnIdentifier;
     [Test] procedure TheExpressionIsMatchedAsCode;
     [Test] procedure LinesAreSplitOnEveryLineBreakStyle;
@@ -902,6 +908,12 @@ type
     [Test] procedure ALocalConstantLandsInItsOwnSection;
     [Test] procedure AResourceStringIsAUnitLevelStringOnly;
     [Test] procedure AUnitConstantJoinsTheSectionThatIsThere;
+    /// <summary>Issue #57: the new constant landed BEHIND the destructor,
+    ///  at the end of the file. A const section was walked to the next
+    ///  top-level keyword, and CONSTRUCTOR / DESTRUCTOR were not among
+    ///  them - nor did the banner comment in front of them belong to the
+    ///  routine it documents.</summary>
+    [Test] procedure AConstructorEndsTheSectionAboveIt;
     [Test] procedure WhatWouldNotCompileIsRefusedWithAReason;
     /// <summary>Request 2026-10-16: the value is the user's, not the
     ///  selection's - and without a selection the whole thing is defined
@@ -5673,7 +5685,7 @@ begin
     '  for I := 0 to 9 do',
     '    ReadLn(S);',
     '  Total := Total + 1;',
-    '  Other.Field := 2;',       // a member, not a local
+    '  Other.Field := 2;',       // writes Other THROUGH its member
     '  if Flag then Count := 1;' // an assignment that does not start the line
   ]);
   Assert.IsTrue(Has('N'), 'Inc(N) writes N');
@@ -5681,6 +5693,7 @@ begin
   Assert.IsTrue(Has('S'), 'ReadLn(S) writes S');
   Assert.IsTrue(Has('Total'), 'a plain assignment');
   Assert.IsTrue(Has('Count'), 'an assignment after "then"');
+  Assert.IsTrue(Has('Other'), 'the write reaches Other through its field');
   Assert.IsFalse(Has('Flag'), 'a condition is only read');
 
   // Nothing inside a comment or a string counts.
@@ -5693,6 +5706,54 @@ begin
   Assert.IsFalse(Has('Hidden'), 'a // comment');
   Assert.IsFalse(Has('Quoted'), 'a string literal');
   Assert.IsFalse(Has('Blocked'), 'a block comment');
+end;
+
+procedure TExtractAndCompletionTests.AWriteThroughAChainWritesItsBase;
+var
+  Written: TArray<string>;
+
+  function Has(const AName: string): Boolean;
+  begin
+    Result := False;
+    for var S in Written do
+      if SameText(S, AName) then Exit(True);
+  end;
+
+begin
+  // The reported block: a record's fields are filled from a query, the
+  // record itself is never assigned as a whole. Measured on 2.21.0 - all
+  // five of these reported NOTHING, so the record became "const Rec".
+  Written := WrittenIdentifiersIn([
+    '  Rec.Id := FQuery.FieldByName(''ID'').AsInteger;',
+    '  Rec.Name := FQuery.FieldByName(''NAME'').AsString;',
+    '  Rec.Inner.Deep := 1;',
+    '  Arr[I] := 1;',
+    '  P^.X := 1;'
+  ]);
+  Assert.IsTrue(Has('Rec'), 'the record is written through its fields');
+  Assert.IsTrue(Has('Arr'), 'an indexed write - a const open array cannot take it');
+  Assert.IsTrue(Has('P'), 'a write through a dereference');
+  Assert.IsFalse(Has('Id'), 'the MEMBER is not an identifier of the block');
+  Assert.IsFalse(Has('FQuery'), 'the right-hand side is only read');
+  Assert.IsFalse(Has('I'), 'an index is read, not written');
+
+  // ...and a chain that is no assignment stays a read. Those are the
+  // shapes the walk has to tell apart: a call, a comparison, an argument.
+  Written := WrittenIdentifiersIn([
+    '  Foo.Bar(X);',
+    '  Obj.Items[0].Free;',
+    '  if Rec.Id = 5 then',
+    '  if Other.Id <= 5 then',
+    '  L.Add(Value);',
+    '  Y := Source.Field;'
+  ]);
+  Assert.IsFalse(Has('Foo'), 'a call is no write');
+  Assert.IsFalse(Has('Obj'), 'a method call through an index is no write');
+  Assert.IsFalse(Has('Rec'), '"=" is a comparison, not an assignment');
+  Assert.IsFalse(Has('Other'), '"<=" is no assignment either');
+  Assert.IsFalse(Has('L'), 'an argument is passed, not assigned');
+  Assert.IsFalse(Has('Source'), 'the right-hand side of an assignment is read');
+  Assert.IsTrue(Has('Y'), 'and the left-hand side is still found');
 end;
 
 procedure TExtractAndCompletionTests.AGeneratedParameterNameIsNoReservedWord;
@@ -7767,6 +7828,81 @@ begin
   Assert.IsFalse(PlanDeclare(Lines, ReqFor(Lines, 21, Col, Col + 4, 'SNotFound', '',
     dplImplementation, dsResourceString, False), Plan, Why));
   Assert.IsTrue(Why.Contains('string literal'), Why);
+end;
+
+procedure TDeclareConstantTests.AConstructorEndsTheSectionAboveIt;
+var
+  Lines: TArray<string>;
+  Plan: TDeclarePlan;
+  Why: string;
+  Col: Integer;
+begin
+  // The reported unit: an implementation const section with a doc comment,
+  // a class banner, and then a constructor and a destructor.
+  Lines := [
+    'unit MainModel;',                                      //  0
+    'interface',                                            //  1
+    'type',                                                 //  2
+    '  TCommunicationModel = class',                        //  3
+    '  public',                                             //  4
+    '    constructor Create;',                              //  5
+    '    destructor Destroy; override;',                     //  6
+    '  end;',                                               //  7
+    '',                                                     //  8
+    'implementation',                                       //  9
+    '',                                                     // 10
+    'uses',                                                 // 11
+    '  System.IOUtils;',                                    // 12
+    '',                                                     // 13
+    'const',                                                // 14
+    '  /// <summary>',                                      // 15
+    '  ///   Logmeldungskategorie',                         // 16
+    '  /// </summary>',                                     // 17
+    '  cCategory = ''MH.MainModel'';',                      // 18
+    '',                                                     // 19
+    '{ TCommunicationModel }',                              // 20
+    '',                                                     // 21
+    'constructor TCommunicationModel.Create;',              // 22
+    'begin',                                                // 23
+    '  inherited;',                                         // 24
+    '  FSettings := TSettings.Create(''MODBUSTerminal.ini'');', // 25
+    'end;',                                                 // 26
+    '',                                                     // 27
+    'destructor TCommunicationModel.Destroy;',              // 28
+    'begin',                                                // 29
+    '  inherited;',                                         // 30
+    'end;',                                                 // 31
+    '',                                                     // 32
+    'end.',                                                 // 33
+    ''];
+  Col := ColOf(Lines[25], '''MODBUSTerminal.ini''');
+  Assert.IsTrue(PlanDeclare(Lines, ReqFor(Lines, 25, Col,
+    Col + Length('''MODBUSTerminal.ini'''), 'cIniName', '',
+    dplImplementation, dsConst, False), Plan, Why), Why);
+  var Text := string.Join(#10, Plan.NewLines);
+  // 'const' is also the start of 'constructor' - count the header line.
+  Assert.AreEqual(1, Occurrences(Text, #10 + 'const' + #10), 'no second const section');
+  // It joins the section that is there - directly behind its declaration,
+  // not behind the banner comment and not at the end of the file.
+  Assert.IsTrue(Text.Contains('  cCategory = ''MH.MainModel'';' + #10 +
+    '  cIniName = ''MODBUSTerminal.ini'';'),
+    'the new constant follows cCategory: ' + Text);
+  Assert.IsFalse(Text.Contains('{ TCommunicationModel }' + #10 + '  cIniName'),
+    'the banner comment belongs to the constructor, not to the section');
+  Assert.IsTrue(Text.Contains('end;' + #10 + #10 + 'end.'),
+    'and nothing was appended behind the destructor: ' + Text);
+  Assert.IsTrue(Text.Contains('TSettings.Create(cIniName)'), 'the use site');
+
+  // The same with a banner that spans two lines - a single-line test of
+  // "is this a comment?" would not see the second one.
+  Lines[20] := '{ TCommunicationModel';
+  Lines[21] := '  the model }';
+  Assert.IsTrue(PlanDeclare(Lines, ReqFor(Lines, 25, Col,
+    Col + Length('''MODBUSTerminal.ini'''), 'cIniName', '',
+    dplImplementation, dsConst, False), Plan, Why), Why);
+  Assert.IsTrue(string.Join(#10, Plan.NewLines).Contains(
+    '  cCategory = ''MH.MainModel'';' + #10 + '  cIniName = ''MODBUSTerminal.ini'';'),
+    'a comment over two lines is one comment');
 end;
 
 procedure TDeclareConstantTests.WhatWouldNotCompileIsRefusedWithAReason;

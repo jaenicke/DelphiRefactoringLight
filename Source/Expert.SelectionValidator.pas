@@ -42,7 +42,8 @@ type
 
 /// <summary>Every identifier of ALINES that the text shows being
 ///  WRITTEN: an assignment at a statement boundary (not only at the
-///  start of a line), a for-loop variable, and an argument of a routine
+///  start of a line) - through a member, an index or a '^' as well
+///  ("Rec.Id := X", issue #64) - a for-loop variable, and an argument of a routine
 ///  whose parameter is known to be var (Inc, Dec, Read, ReadLn, Val,
 ///  FillChar, SetLength, ...). Extract method only recognised
 ///  "^identifier :=", so a block with Inc(N) or "for I := 0 to 9" made
@@ -640,6 +641,57 @@ var
       Found.Add(UpperCase(AName));
   end;
 
+  // "Rec.Id := X" / "Arr[I] := X" / "P^.X := X": the assignment target is
+  // a CHAIN behind the identifier, and the write goes THROUGH the base -
+  // a const record or open-array parameter cannot be assigned to. Only
+  // what a member access, an index or a dereference is made of may be
+  // crossed; anything else (a '(' - a call - or an '=' - a comparison)
+  // answers False. Walks ONE line: a ':=' on the next line is not seen.
+  function ChainEndsInAssignment(const S: string; AFrom: Integer): Boolean;
+  var
+    I, Depth: Integer;
+  begin
+    I := AFrom;
+    while I <= Length(S) do
+    begin
+      while (I <= Length(S)) and CharInSet(S[I], [' ', #9]) do Inc(I);
+      if I > Length(S) then Break;
+      if S[I] = '.' then
+      begin
+        Inc(I);
+        while (I <= Length(S)) and CharInSet(S[I], [' ', #9]) do Inc(I);
+        if (I > Length(S)) or not IsIdentStart(S[I]) then Exit(False);
+        while (I <= Length(S)) and IsIdentChar(S[I]) do Inc(I);
+      end
+      else if S[I] = '^' then
+        Inc(I)
+      else if S[I] = '[' then
+      begin
+        Depth := 0;
+        while I <= Length(S) do
+        begin
+          if S[I] = '[' then
+            Inc(Depth)
+          else if S[I] = ']' then
+          begin
+            Dec(Depth);
+            if Depth = 0 then
+            begin
+              Inc(I);
+              Break;
+            end;
+          end;
+          Inc(I);
+        end;
+        if Depth <> 0 then Exit(False);   // not closed on this line
+      end
+      else
+        Break;
+    end;
+    while (I <= Length(S)) and CharInSet(S[I], [' ', #9]) do Inc(I);
+    Result := (I + 1 <= Length(S)) and (S[I] = ':') and (S[I + 1] = '=');
+  end;
+
 begin
   Result := nil;
   if Length(ALines) = 0 then Exit;
@@ -670,6 +722,10 @@ begin
             if AtBoundary or SameText(Prev, 'for') or SameText(Prev, 'with') then
               Note(W);
           end
+          // the same assignment, reached through a member / index / '^'
+          else if AtBoundary and (J <= Length(S)) and
+            CharInSet(S[J], ['.', '[', '^']) and ChainEndsInAssignment(S, J) then
+            Note(W)
           else if SameText(Prev, 'for') and SameText(W, 'var') then
             // "for var I := ..." - the name follows, handled next round
           else if SameText(PrevPrev, 'for') and SameText(Prev, 'var') then

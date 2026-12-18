@@ -572,7 +572,10 @@ function HasWholeWordCI(const S, AWord: string): Boolean;
 ///  initialization/finalization keyword, else the final 'end.'; -1 for a
 /// <summary>The last line of the top-level section AKEYWORD ('type',
 ///  'const', ...) inside [AFROM, ATO], or -1. A section ends at the next
-///  top-level keyword. Lives here with the other "where does a declaration
+///  top-level keyword - a routine implementation included, constructors and
+///  destructors among them (issue #57) - and the comment lines in front of
+///  that keyword belong to IT, not to the section. Lives here with the
+///  other "where does a declaration
 ///  go" helpers, because three features ask it now: declare-as-constant,
 ///  and the extraction when its target unit already exists.</summary>
 function UnitSectionEnd(const ALines: TArray<string>; const AKeyword: string;
@@ -7037,16 +7040,33 @@ end;
 function UnitSectionEnd(const ALines: TArray<string>; const AKeyword: string;
   AFrom, ATo: Integer): Integer;
 const
-  Enders: array[0..12] of string = ('TYPE', 'CONST', 'VAR', 'RESOURCESTRING',
-    'THREADVAR', 'PROCEDURE', 'FUNCTION', 'CLASS', 'IMPLEMENTATION',
-    'INTERFACE', 'INITIALIZATION', 'FINALIZATION', 'END.');
+  // CONSTRUCTOR / DESTRUCTOR were missing until issue #57: a const section
+  // followed by a constructor implementation ran to the END OF THE FILE, and
+  // "declare as constant" appended its line behind the last routine's 'end;'.
+  // BEGIN is only ever reached when none of the routine keywords broke first,
+  // i.e. a program's own main block.
+  Enders: array[0..15] of string = ('TYPE', 'CONST', 'VAR', 'RESOURCESTRING',
+    'THREADVAR', 'PROCEDURE', 'FUNCTION', 'CONSTRUCTOR', 'DESTRUCTOR',
+    'CLASS', 'IMPLEMENTATION', 'INTERFACE', 'INITIALIZATION', 'FINALIZATION',
+    'BEGIN', 'END.');
 var
   I, J, Last: Integer;
   T, U: string;
+  Masked: TArray<string>;
 
   function TopLevel(ALine: Integer): Boolean;
   begin
     Result := Length(ALines[ALine]) - Length(TrimLeft(ALines[ALine])) <= 2;
+  end;
+
+  // A banner comment ('{ TFoo }') or a doc block before the next routine is
+  // NOT part of the section above it, so it must not extend it - otherwise
+  // the new declaration lands between the comment and what it documents.
+  // Read off the masked text, so a comment spanning several lines counts
+  // as a whole.
+  function CarriesCode(ALine: Integer): Boolean;
+  begin
+    Result := (ALine <= High(Masked)) and (Trim(Masked[ALine]) <> '');
   end;
 
   function StartsAnother(const AUpper: string): Boolean;
@@ -7060,6 +7080,7 @@ var
 
 begin
   Result := -1;
+  Masked := MaskCommentsAndStrings(ALines);
   for I := Max(0, AFrom) to Min(High(ALines), ATo) do
   begin
     T := Trim(StripLineComment(ALines[I]));
@@ -7074,7 +7095,7 @@ begin
         T := Trim(StripLineComment(ALines[J]));
         U := UpperCase(T);
         if (T <> '') and TopLevel(J) and StartsAnother(U) then Break;
-        if T <> '' then Last := J;
+        if (T <> '') and CarriesCode(J) then Last := J;
       end;
       Result := Last;
     end;

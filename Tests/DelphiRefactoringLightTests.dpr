@@ -94,7 +94,9 @@ uses
   Test.ParameterRename in 'Test.ParameterRename.pas',
   Test.ReloadReport in 'Test.ReloadReport.pas',
   Test.IntfVisualizer in 'Test.IntfVisualizer.pas',
-  Test.ConstParams in 'Test.ConstParams.pas';
+  Test.ConstParams in 'Test.ConstParams.pas',
+  Expert.HiddenMenuItems in '..\Source\Expert.HiddenMenuItems.pas',
+  Test.HiddenMenuItems in 'Test.HiddenMenuItems.pas';
 
 var
   Runner: ITestRunner;

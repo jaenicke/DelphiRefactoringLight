@@ -129,6 +129,7 @@
         <DCCReference Include="..\Source\Expert.FindReferencesWizard.pas"/>
         <DCCReference Include="..\Source\Expert.ImplementationFinder.pas"/>
         <DCCReference Include="..\Source\Expert.FindImplementationsWizard.pas"/>
+        <DCCReference Include="..\Source\Expert.HiddenMenuItems.pas"/>
         <DCCReference Include="..\Source\Expert.ContextMenu.pas"/>
         <DCCReference Include="..\Source\Expert.UnitRenameWatcher.pas"/>
         <DCCReference Include="..\Source\Expert.PluginSettings.pas"/>

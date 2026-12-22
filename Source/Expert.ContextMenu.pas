@@ -47,7 +47,7 @@ interface
 uses
   System.Classes, System.Generics.Collections, Vcl.Menus, Vcl.ExtCtrls,
   Vcl.ActnList,
-  Expert.Shortcuts;
+  Expert.HiddenMenuItems, Expert.Shortcuts;
 
 type
   /// <summary>Owns a menu item's real handler and gates it through the
@@ -79,7 +79,7 @@ type
     // ... and a watcher that nils those two when the IDE frees the
     // action (audit #40, L5h): it is an object we do not own.
     FActionWatcher: TComponent;
-    FHidden: TArray<TMenuItem>;   // IDE's own Refactor items we hid (to restore)
+    FHidden: THiddenMenuItems;   // IDE's own Refactor items we hid (to restore)
     FItemReq: TDictionary<TMenuItem, Integer>;   // main-menu item -> context requirement
     FLastStateTick: Cardinal;   // throttle for UpdateMainItemStates
     FRetryTimer: TTimer;
@@ -89,7 +89,7 @@ type
     // Editor-popup takeover: the IDE's own "Refactoring" popup entry we
     // hid for the current popup round (re-found and re-hidden per popup,
     // restored in RemoveOurItems / on uninstall).
-    FPopupTakenOver: TMenuItem;
+    FPopupTakenOver: THiddenMenuItems;
     FPopupDumped: Boolean;
     FPopupNoMatchDumped: Boolean;
     // OFFICIAL editor-popup integration (Delphi 12+): an action list
@@ -280,6 +280,8 @@ const
 destructor TContextMenuInstaller.Destroy;
 begin
   Uninstall;
+  FreeAndNil(FHidden);
+  FreeAndNil(FPopupTakenOver);
   FreeAndNil(FActionWatcher);
   FreeAndNil(FActReq);
   FreeAndNil(FLocalReq);
@@ -1206,18 +1208,13 @@ procedure TContextMenuInstaller.HideExistingEntries(AParent: TMenuItem);
 var
   I: Integer;
   It: TMenuItem;
-  Known: Boolean;
-  H: TMenuItem;
 begin
+  if FHidden = nil then FHidden := THiddenMenuItems.Create(nil);
   for I := 0 to AParent.Count - 1 do
   begin
     It := AParent.Items[I];
     if IsOurMainItem(It) then Continue;   // never hide our own entries
-    if not It.Visible then Continue;
-    It.Visible := False;
-    Known := False;
-    for H in FHidden do if H = It then begin Known := True; Break; end;
-    if not Known then FHidden := FHidden + [It];
+    FHidden.Hide(It);
   end;
 end;
 
@@ -1227,10 +1224,8 @@ var
   Idx: Integer;
 begin
   try
-    // Restore the IDE's own entries we hid.
-    for Child in FHidden do
-      if Child <> nil then
-        try Child.Visible := True; except end;
+    // Restore the IDE's own entries we hid - those it has not freed since.
+    if FHidden <> nil then FHidden.Restore;
 
     // Un-hook the Refactor action's OnUpdate.
     if (FRefactorAction <> nil) then
@@ -1247,7 +1242,7 @@ begin
   except
     // menu already torn down - the owner free below still cleans up
   end;
-  FHidden := nil;
+  FreeAndNil(FHidden);
   if FActionWatcher <> nil then
     TRefactorActionWatcher(FActionWatcher).Unwatch;
   FRefactorAction := nil;
@@ -1279,9 +1274,9 @@ begin
   IdeRef := FindPopupRefactorItem;
   if (IdeRef <> nil) and (Submenu <> nil) then
   begin
-    FPopupTakenOver := IdeRef;
+    if FPopupTakenOver = nil then FPopupTakenOver := THiddenMenuItems.Create(nil);
     try
-      IdeRef.Visible := False;
+      FPopupTakenOver.Hide(IdeRef);
       Submenu.Caption := IdeRef.Caption;
       Idx := FPopupMenu.Items.IndexOf(IdeRef);
       if Idx < 0 then Idx := 0;
@@ -1290,7 +1285,7 @@ begin
       Exit;   // takeover mode: no trailing separator + submenu
     except
       // popup rebuilt beneath us - fall through to the append fallback
-      FPopupTakenOver := nil;
+      FPopupTakenOver.Restore;
     end;
   end
   else if (IdeRef = nil) and not FPopupNoMatchDumped then
@@ -1316,15 +1311,7 @@ begin
 
   // Restore the IDE's popup entry we hid in the previous round, so the
   // IDE's own popup bookkeeping sees its menu unmodified.
-  if FPopupTakenOver <> nil then
-  begin
-    try
-      FPopupTakenOver.Visible := True;
-    except
-      // item freed by the IDE between popups - nothing to restore
-    end;
-    FPopupTakenOver := nil;
-  end;
+  if FPopupTakenOver <> nil then FPopupTakenOver.Restore;
 
   for Item in FItems do
   begin
